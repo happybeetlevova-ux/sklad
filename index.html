@@ -322,6 +322,7 @@ input[type=color].inp{height:44px;padding:4px}
 .res span{font-size:11px;opacity:.7;font-weight:600}
 .res b{font:700 16px/1.25 var(--f-num);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .res .good{color:var(--ok-soft)}.res .poor{color:var(--warn-soft)}.res .neg{color:var(--bad-soft)}
+.res.wb-only,.kpis.wb-only{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media (max-width:420px){.res{grid-template-columns:repeat(2,1fr)}}
 .lines{display:flex;flex-direction:column;gap:5px;font-size:13.5px}
 .ln{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
@@ -578,7 +579,11 @@ function wholesale(c,G,comm,L,adsP){
   const P=S.p,opt=Math.round(G*(1-comm-adsP-P.acq)-L-G*P.partnerTax-G*P.partnerProfit);
   const mine=opt-c-opt*P.optTax;return {opt,mine,roi:c?mine/c:NaN};
 }
-function calc(x){const c=cost(x);const w=x.wb&&x.wb.pb>0&&x.h>0?wbCalc(c.total,x.h,x.wb):null;return {c,w}}
+function calc(x){
+  const c=cost(x),hasPrintData=x.h>0&&c.grams>0;
+  const w=x.wb&&!x.wb.off&&x.wb.pb>0?wbCalc(c.total,hasPrintData?x.h:0,x.wb):null;
+  return {c,w,hasPrintData};
+}
 function ranks(skip){
   const arr=S.products.filter(x=>x.id!==skip).map(x=>({x,r:calc(x)})).filter(o=>o.r.w&&isFinite(o.r.w.perH)).sort((a,b)=>b.r.w.perH-a.r.w.perH);
   const m={};arr.forEach((o,i)=>m[o.x.id]=i+1);return {m,arr};
@@ -670,12 +675,14 @@ function productsHtml(){
   const q=($("#q")&&$("#q").value||"").trim().toLowerCase();
   const R=ranks();
   let all=S.products.map(x=>({x,r:calc(x)}));
-  const on=all.filter(o=>o.r.w),avg=f=>on.length?on.reduce((a,o)=>a+f(o),0)/on.length:NaN;
-  const kp=`<div class="kpis"><div class="kpi"><span>Деньги на складе</span><b>${rub(stockValue())}</b><small>по себестоимости</small></div><div class="kpi"><span>Среднее ₽/час</span><b>${n1(avg(o=>o.r.w.perH),0)}</b><small>маржа ${pct(avg(o=>o.r.w.margin))}</small></div><div class="kpi"><span>Пополнить</span><b>${lowCount("products")}</b><small>изделий ниже минимума</small></div></div>`;
+  const on=all.filter(o=>Number.isFinite(o.r.w?.margin));
+  const avg=(items,f)=>items.length?items.reduce((a,o)=>a+f(o),0)/items.length:NaN;
+  const kp=`<div class="kpis"><div class="kpi"><span>Деньги на складе</span><b>${rub(stockValue())}</b><small>по себестоимости</small></div><div class="kpi"><span>Среднее ₽/час</span><b>${n1(avg(R.arr,o=>o.r.w.perH),0)}</b><small>маржа ${pct(avg(on,o=>o.r.w.margin))}</small></div><div class="kpi"><span>Пополнить</span><b>${lowCount("products")}</b><small>изделий ниже минимума</small></div></div>`;
   if(q)all=all.filter(o=>(o.x.name+" "+o.x.sku).toLowerCase().includes(q));
   if(onlyLow)all=all.filter(o=>needs(o.x));
   const rank={bad:0,warn:1,ok:2,none:3};
-  const keys={attention:(a,b)=>(rank[state(a.x)]-rank[state(b.x)]),hour:(a,b)=>(b.r.w?b.r.w.perH:-1e9)-(a.r.w?a.r.w.perH:-1e9),margin:(a,b)=>(b.r.w?b.r.w.margin:-1e9)-(a.r.w?a.r.w.margin:-1e9),name:()=>0};
+  const hourly=o=>Number.isFinite(o.r.w?.perH)?o.r.w.perH:-Infinity;
+  const keys={attention:(a,b)=>(rank[state(a.x)]-rank[state(b.x)]),hour:(a,b)=>hourly(b)-hourly(a),margin:(a,b)=>(b.r.w?b.r.w.margin:-1e9)-(a.r.w?a.r.w.margin:-1e9),name:()=>0};
   all.sort((a,b)=>keys[prodSort](a,b)||a.x.name.localeCompare(b.x.name,"ru"));
   const chip=(k,t)=>`<button type="button" class="chip ${prodSort===k&&!(k==="attention"&&onlyLow)?"on":""}" data-sort="${k}">${t}</button>`;
   const head=`<div class="bar"><div class="chips">${chip("attention","Остаток")}${chip("hour","₽/час")}${chip("margin","Маржа")}${chip("name","А–Я")}<button type="button" class="chip ${onlyLow?"on":""}" data-act="onlyLow">Пополнить</button></div></div>`;
@@ -684,8 +691,8 @@ function productsHtml(){
   if(!S.products.length)return wg+kp+wbb+`<div class="empty"><b>Изделий пока нет</b>Нажмите «+», чтобы добавить первое.</div>`;
   if(!all.length)return wg+kp+wbb+head+`<div class="empty"><b>Ничего не найдено</b>${onlyLow?"Всё в норме.":"Попробуйте другое слово."}</div>`;
   return wg+kp+wbb+head+`<div class="list">${all.map(({x,r})=>{
-    const st=state(x),w=r.w,pl=R.m[x.id],[tc]=hourTag(w?w.perH:NaN);
-    const eco=w?`${n1(w.perH,0)} ₽/ч${pl?" · #"+pl:""} · маржа ${pct(w.margin)}`:x.h>0?"нет цены WB":"не указано время печати";
+    const st=state(x),w=r.w,pl=R.m[x.id],[tc]=hourTag(w?.perH);
+    const eco=w?`${pl?`${n1(w.perH,0)} ₽/ч · #${pl}`:`прибыль ${rub(w.Q)}/шт`} · маржа ${pct(w.margin)}`:x.h>0?"нет цены WB":"не указано время печати";
     return `<button type="button" class="row" data-prod="${x.id}"><span class="lead"><span class="stripe ${st}"></span></span><span class="info"><b>${esc(x.name)}</b><small>себест. ${rub(r.c.total)} · <span style="color:var(--${tc==="ok"?"ok":tc==="warn"?"warn":tc==="bad"?"bad":tc==="mid"?"accent":"muted"})">${eco}</span></small></span><span class="qty"><b>${n1(x.qty)}<small>шт</small></b><span class="tag ${st}">${STATE_TXT[st]}</span></span></button>`}).join("")}</div>
   <p class="hint">Цветная полоска — остаток на складе. ₽/ч — прибыль за час работы принтера и место среди изделий: ниже 70 ₽/ч стоит поднять цену или ускорить печать.</p>`;
 }
@@ -1054,24 +1061,28 @@ function update(){
   const hb=$("#h_buy");if(hb){const f=editId?buyFact(find("products",editId)||d):null;hb.innerHTML=f?`Факт по заказам FBS за 60 дней: <b>${pct(f.k,0)}</b> (выкуплено ${f.sold} из ${f.n}).${f.n>=5&&Math.abs(f.k-d.wb.buy)>=0.01?` <button type="button" class="undo" id="buyFact">Подставить</button>`:f.n<5?" Пока мало заказов для точной цифры.":""}`:"";
     const bf=$("#buyFact");if(bf)bf.onclick=()=>{$("#f_buy").value=pin(f.k);readForm();markDirty();update()}}
   const tmp=cleanItem(d);if(!tmp.id)tmp.id="__draft";
-  const r=calc(tmp),w=d.wb.off?null:r.w,ok=d.h>0&&r.c.grams>0;
+  const r=calc(tmp),w=r.w,printMetrics=Number.isFinite(w?.perH);
   const hp=$("#h_price");if(hp)hp.textContent=d.wb.pb>0?`Цена после скидки ${rub(d.wb.pb*(1-d.wb.disc))} · покупатель увидит ≈ ${rub(d.wb.pb*(1-d.wb.disc)*(1-(d.wb.spp||0)))} с СПП`:"";
-  let place="—";if(w){const arr=ranks(editId).arr.map(o=>o.r.w.perH);place="#"+(arr.filter(v=>v>w.perH).length+1)+" из "+(arr.length+1)}
+  let place="";if(printMetrics){const arr=ranks(editId).arr;place="#"+(arr.filter(o=>o.r.w.perH>w.perH).length+1)+" из "+(arr.length+1)}
   const cls=v=>v<0?"neg":"";
-  $("#res").innerHTML=!ok?`<div style="grid-column:1/-1"><span>Чтобы посчитать</span><b style="font:600 14px var(--f-body);white-space:normal">укажите время печати и пластик (в составе или без привязки)</b></div>`:
-    w?`<div><span>Прибыль / шт</span><b class="${cls(w.Q)}">${rub(w.Q)}</b></div><div><span>Маржа</span><b class="${cls(w.Q)}">${pct(w.margin)}</b></div><div><span>₽ / час печати</span><b class="${w.perH>=70?"good":w.perH>=0?"poor":"neg"}">${n1(w.perH,0)}</b></div><div><span>Место</span><b>${place}</b></div>`
-    :`<div><span>Себестоимость</span><b>${rub(r.c.total,2)}</b></div><div><span>Пластик</span><b>${n1(r.c.grams,1)} г</b></div><div><span>Время</span><b>${hm(d.h)}</b></div><div><span>WB</span><b>${d.wb.off?"не продаю":"нет цены"}</b></div>`;
+  const summary=$("#res");
+  summary.classList.toggle("wb-only",!!w&&!printMetrics);
+  summary.innerHTML=w?`<div><span>Прибыль / шт</span><b class="${cls(w.Q)}">${rub(w.Q)}</b></div><div><span>Маржа</span><b class="${cls(w.Q)}">${pct(w.margin)}</b></div>${printMetrics?`<div><span>₽ / час печати</span><b class="${w.perH>=70?"good":w.perH>=0?"poor":"neg"}">${n1(w.perH,0)}</b></div><div><span>Место</span><b>${place}</b></div>`:""}`
+    :!d.wb.off?`<div style="grid-column:1/-1"><span>Расчёт WB</span><b style="font:600 14px var(--f-body);white-space:normal">Укажите цену до скидки</b></div>`
+    :!r.hasPrintData?`<div style="grid-column:1/-1"><span>Чтобы посчитать</span><b style="font:600 14px var(--f-body);white-space:normal">укажите время печати и пластик (в составе или без привязки)</b></div>`
+    :`<div><span>Себестоимость</span><b>${rub(r.c.total,2)}</b></div><div><span>Пластик</span><b>${n1(r.c.grams,1)} г</b></div><div><span>Время</span><b>${hm(d.h)}</b></div><div><span>WB</span><b>не продаю</b></div>`;
   const miss=r.c.lines.filter(l=>l.miss).length;
   const dbl=doubleCount(tmp);
   $("#costSec").innerHTML=`<h2>Себестоимость <small>${rub(r.c.total,2)} за 1 шт</small></h2><div class="lines">${r.c.lines.filter(l=>l.v>0).map(l=>`<div class="ln"><span>${esc(l.t)}${l.h?` <small>· ${esc(l.h)}</small>`:""}</span><span>${rub(l.v,2)}</span></div>`).join("")}${miss?`<p class="hint neg">${miss} поз. из состава без цены — откройте их в «Материалах» и укажите цену.</p>`:""}${dbl.length?`<div class="verdict warn">Возможно, посчитано дважды: ${dbl.map(esc).join("; ")}. Уберите лишнее из «Расходов без учёта на складе».</div>`:""}<div class="ln total"><span>Итого</span><span>${rub(r.c.total,2)}</span></div></div>`;
   const ws=$("#wbSec"),ts=$("#targetSec"),os=$("#optSec");
   drawFact(tmp,w,r);
-  os.hidden=!ok;if(ok){os.innerHTML=optSecHtml(tmp,d);bindOpt()}
-  if(!w||!ok){ws.hidden=ts.hidden=true;return}
+  os.hidden=!r.hasPrintData;if(r.hasPrintData){os.innerHTML=optSecHtml(tmp,d);bindOpt()}
+  if(!w){ws.hidden=ts.hidden=true;return}
   ws.hidden=ts.hidden=false;
   const seg=[["Комиссия WB",w.comm,"--c2"],["Реклама",w.ads,"--c4"],["Логистика",w.L+w.acc,"--c3"],["Налог и эквайринг",w.tax+w.U,"--c5"],["Себестоимость",r.c.total,"--c6"],["Прибыль",Math.max(0,w.Q),"--c1"]];
   const tot=seg.reduce((a,s)=>a+s[1],0)||1;
   const verdict=w.Q<0?["bad","Изделие в убытке. Поднимите цену до скидки или уменьшите скидку и рекламу."]
+    :!printMetrics?null
     :w.perH<70?["warn",`Принтер зарабатывает ${n1(w.perH,0)} ₽ в час — ниже ориентира 70 ₽/ч. Поднимите цену, уменьшите скидку или сократите время печати.`]
     :w.perH>=100?["ok",`Один из лучших товаров: ${n1(w.perH,0)} ₽ за час печати. Держите его в наличии в первую очередь.`]
     :["ok",`Нормальный товар: ${n1(w.perH,0)} ₽ за час печати.`];
@@ -1089,8 +1100,8 @@ function update(){
     <div class="ln"><span>${dot("--c6")}Себестоимость</span><span>−${rub(r.c.total,2)}</span></div>
     <div class="ln total"><span>${dot("--c1")}Прибыль с 1 шт</span><span>${rub(w.Q,2)}</span></div>
    </div>
-   <div class="kpis"><div class="kpi"><span>ROI</span><b>${pct(w.roi,0)}</b><small>прибыль ÷ себест.</small></div><div class="kpi"><span>Доля себест.</span><b>${pct(r.c.total/w.G)}</b><small>от цены</small></div><div class="kpi"><span>С 1 принтера</span><b>${n1(w.month/1000,1)}к ₽</b><small>в мес. при загрузке ${pct(P.load,0)}</small></div></div>
-   <div class="verdict ${verdict[0]}">${verdict[1]}</div>`;
+   <div class="kpis${printMetrics?"":" wb-only"}"><div class="kpi"><span>ROI</span><b>${pct(w.roi,0)}</b><small>прибыль ÷ себест.</small></div><div class="kpi"><span>Доля себест.</span><b>${pct(r.c.total/w.G)}</b><small>от цены</small></div>${printMetrics?`<div class="kpi"><span>С 1 принтера</span><b>${n1(w.month/1000,1)}к ₽</b><small>в мес. при загрузке ${pct(P.load,0)}</small></div>`:""}</div>
+   ${verdict?`<div class="verdict ${verdict[0]}">${verdict[1]}</div>`:""}`;
   const tmv=$("#f_tm")?$("#f_tm").value:"20";
   ts.innerHTML=`<h2>Какую цену поставить <small>обратный расчёт</small></h2>
    <div class="grid2">${F("f_tm","Хочу маржу",tmv,"%")}<div class="field"><span>Нужная цена</span><div id="tmOut" class="lines" style="padding-top:6px"></div></div></div>
@@ -1942,7 +1953,7 @@ function ordRate(){
 }
 function todayPlan(){
   const R=ordRate();
-  const prods=S.products.map(p=>{const r=calc(p);return {id:p.id,name:p.name,qty:p.qty,min:p.min||0,h:p.h||0,plate:p.plate||1,plateH:p.plateH||0,pl:p.rec.pl,perH:r.w?r.w.perH:0,rate:R.rate[p.id]||0}});
+  const prods=S.products.map(p=>{const r=calc(p);return {id:p.id,name:p.name,qty:p.qty,min:p.min||0,h:p.h||0,plate:p.plate||1,plateH:p.plateH||0,pl:p.rec.pl,perH:r.w?.perH||0,rate:R.rate[p.id]||0}});
   const pls=S.plastics.map(m=>({id:m.id,name:m.name,qty:m.qty,min:m.min||0}));
   const plan=planPrint(prods,pls,{hours:(S.p.printers||1)*(S.p.printHours||14),days:S.p.stockDays||14});
   plan.src=R.src;return plan;
@@ -2181,7 +2192,7 @@ function drawFact(tmp,w,r){
 }
 function factOverviewHtml(){
   const c=factLoad();if(!c||!c.rows.length)return `<section class="sec"><h2>План и факт по изделиям</h2><p class="hint">${c&&c.err?`<span class="neg">${esc(c.err)}</span>`:"Отчётов WB по товарам пока нет. В таблице: меню «WB тарифы» → «Факт по товарам (отчёты WB)», затем здесь «Обновить»."}</p></section>`;
-  const L=S.products.filter(p=>p.wb&&p.wb.pb>0&&p.h>0).map(p=>{const f=factFor(p);if(!f)return null;const w=calc(p).w;return w?{p,f,w,q:factProfit(p,f)}:null}).filter(Boolean).sort((a,b)=>(a.q-a.w.Q)-(b.q-b.w.Q));
+  const L=S.products.filter(p=>p.wb&&p.wb.pb>0).map(p=>{const f=factFor(p);if(!f)return null;const w=calc(p).w;return w?{p,f,w,q:factProfit(p,f)}:null}).filter(Boolean).sort((a,b)=>(a.q-a.w.Q)-(b.q-b.w.Q));
   const lim=new Date(Date.now()-56*86400000).toISOString().slice(0,10);
   const free=c.rows.filter(r=>r.to>=lim&&!r.nm).reduce((a,r)=>a+r.stor+r.acc+r.pen,0);
   return `<section class="sec"><h2>План и факт по изделиям <small>8 недель, отчёты WB</small></h2>
