@@ -1845,7 +1845,8 @@ function openTaxPay(m){
 function salesHtml(){
   if(!SY.on)return `<div class="empty"><b>Продажи приходят из WB через вашу Google Таблицу</b>Включите синхронизацию: «Ещё» → «Синхронизация с Google». Ключ защищает ваши продажи от посторонних.<div class="row2" style="margin-top:12px"><button type="button" class="btn main" data-act="goMore">Открыть настройки</button></div></div>`;
   const c=salesLoad();
-  const upd=`<div class="wbbar"><div><b>Данные из WB</b><small>${c&&c.at?"WB → таблица: "+esc(new Date(c.at).toLocaleString("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})):"ещё не загружались"}${c?" · в телефоне с "+esc(new Date(c.fetched).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):""}</small></div><button type="button" class="btn small main" data-act="salesFetch">Обновить</button></div>`;
+  const upd=`<div class="wbbar"><div><b>Данные из WB</b><small>${c&&c.at?"WB → таблица: "+esc(new Date(c.at).toLocaleString("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})):"ещё не загружались"}${c?" · в телефоне с "+esc(new Date(c.fetched).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):""}</small></div><button type="button" class="btn small main" data-act="salesFetch">Обновить</button></div>
+    <button type="button" class="btn" data-act="wbReconcile">Сверка отчётов WB</button>`;
   if(!c)return upd+`<div class="empty"><b>Нажмите «Обновить»</b>Таблица загружает продажи из WB каждый день в 6:00. Первый раз в таблице выберите «WB тарифы» → «Загрузить продажи сейчас».</div>`+factOverviewHtml();
   const withData=c.months.filter(m=>c.rows.some(r=>r.m===m));
   if(!salesMonth||!c.months.includes(salesMonth))salesMonth=withData[0]||c.months[0];
@@ -1856,6 +1857,76 @@ function salesHtml(){
   const list=`<section class="sec"><h2>По изделиям <small>${mLabel(salesMonth)}</small></h2><div class="scroll"><table class="t"><thead><tr><th>Изделие</th><th>Шт</th><th>Выручка</th><th>Прибыль ≈</th></tr></thead><tbody>${A.list.map(a=>`<tr><td>${a.p?esc(a.p.name):`<span class="neg">Арт. ${esc(a.o.nm)}</span> <small class="hint">${esc(a.o.subj||"")} · ${esc(a.o.art||"")}</small><br><button type="button" class="undo" data-bind="${esc(a.o.nm)}">Привязать к изделию</button>`}</td><td>${n1(a.n-a.r,0)}${a.r?`<br><small class="hint">−${a.r} возвр.</small>`:""}</td><td>${rub(a.rev)}</td><td class="${a.profit<0?"neg":""}">${a.p?rub(a.profit):"—"}</td></tr>`).join("")}</tbody></table></div>
    <p class="hint">Выручка — по вашей цене после скидки, до СПП. Прибыль ≈ = к перечислению от WB − логистика − реклама − налог − себестоимость, по ставкам из карточек изделий. WB уточняет суммы в течение суток, точные цифры будут в еженедельном отчёте о реализации.</p></section>`;
   return upd+chips+kp+salesChart(c)+list+factOverviewHtml();
+}
+
+function openWbReconciliation(){
+  openSheet(`<h2>Сверка отчётов WB</h2>
+    <label class="field" id="wr_choice" hidden><span>Отчёт</span><select class="inp" id="wr_report"></select></label>
+    <p class="hint" id="wr_status" role="status"></p>
+    <div id="wr_body"></div>
+    <div class="row2"><button type="button" class="btn small" id="wr_refresh">Обновить из таблицы</button><button type="button" class="btn small ghost" id="wr_close">Закрыть</button></div>`,s=>{
+    const choice=s.querySelector("#wr_choice"),select=s.querySelector("#wr_report"),status=s.querySelector("#wr_status");
+    const body=s.querySelector("#wr_body"),refresh=s.querySelector("#wr_refresh");
+    let reports=[];
+    const draw=()=>{const report=reports.find(r=>String(r.id)===select.value);body.innerHTML=report?wbReportHtml(report):""};
+    const load=async()=>{
+      const selected=select.value;
+      refresh.disabled=true;status.textContent="Загружаю отчёты…";
+      try{
+        const data=await gGet({action:"reconcile",key:SY.key});
+        if(!data?.ok||!Array.isArray(data.rows)){
+          throw new Error(data?.error==="Неизвестное действие"?"Для сверки обновите Google Apps Script до версии 14.":errText(data?.error)||"Таблица не вернула отчёты.");
+        }
+        reports=data.rows.filter(r=>r.id&&r.to).slice().reverse();
+        choice.hidden=!reports.length;
+        select.innerHTML=reports.map(r=>`<option value="${esc(r.id)}">${esc(r.from)} — ${esc(r.to)} · ${r.type===2?"выкуп":r.type===1?"основной":"№ "+esc(r.id)}</option>`).join("");
+        if(reports.some(r=>String(r.id)===selected))select.value=selected;
+        draw();
+        const loaded=data.at?new Date(data.at):null;
+        status.textContent=[loaded&&isFinite(loaded)?"Сводка из WB от "+loaded.toLocaleString("ru-RU",{timeZone:"Europe/Moscow"}):"",
+          data.err,data.detailErr,!reports.length?"Отчёты ещё не загружены. В таблице можно запустить «Загрузить выплаты WB сейчас».":""].filter(Boolean).join(" · ");
+      }catch(e){status.textContent=e.message}
+      finally{refresh.disabled=false}
+    };
+    select.onchange=draw;refresh.onclick=load;s.querySelector("#wr_close").onclick=closeSheet;
+    load();
+  });
+}
+
+function wbReportHtml(report){
+  const detail=report.detail,exact=report.source==="exact",currency=report.currency||"";
+  const money=value=>Number.isFinite(value)?n1(value,2)+(currency?" "+esc(currency==="RUB"?"₽":currency):""):"—";
+  const fields=[
+    ["Продажи за вычетом возвратов","sales","salesNet"],
+    ["К перечислению за товар","goods","goods"],
+    ["Логистика","log"],["Хранение","storage"],["Приёмка","acc"],["Штрафы","pen"],
+    ["Прочие удержания","ded"],["Доплаты","add"]
+  ];
+  const checks=fields.map(([label,key,detailKey=key])=>{
+    const missing=!detail||(key==="sales"&&detail.missingSales)||(key==="goods"&&detail.missingGoods);
+    const sum=exact?report[key]:null,rows=missing?null:detail[detailKey];
+    const delta=Number.isFinite(sum)&&Number.isFinite(rows)?Math.round((rows-sum)*100)/100:null;
+    return {label,key,sum,rows,delta};
+  });
+  const discrepancies=checks.filter(r=>r.delta!==null&&r.delta!==0).length;
+  const comparable=checks.filter(r=>r.delta!==null).length;
+  const salesCheck=checks[0];
+  const extra=[["Удержано за начисленные баллы","cashback"],["Компенсация скидки","cashbackDiscount"],
+    ["Корректировка комиссии по лояльности","cashbackCommission"],["Перенос выплаты","schedule"]]
+    .filter(([,key])=>exact&&Number.isFinite(report[key])&&report[key]!==0);
+  const taxReady=report.type===1&&currency==="RUB"&&salesCheck.delta===0&&detail&&!detail.unknownBuyer;
+  const line=(label,value)=>`<div class="ln"><span>${label}</span><span>${money(value)}</span></div>`;
+  return `<p class="hint">Отчёт № ${esc(report.id)}</p>
+    <div class="lines"><div class="ln total"><span>${exact?"Итого к оплате по WB":report.source==="estimate"?"К оплате ≈ по детализации":"К оплате в сохранённой сводке"}</span><span>${money(report.total)}</span></div>
+      ${detail&&!detail.missingSales?line("Продажи до возвратов",detail.sales)+line("Возвраты",detail.returns):""}
+      ${extra.map(([label,key])=>line(label,report[key])).join("")}</div>
+    <div class="scroll"><table class="t" aria-label="Сверка строк отчёта WB"><thead><tr><th>Показатель</th><th>Сводка WB</th><th>По строкам</th><th>Разница</th></tr></thead><tbody>
+      ${checks.map(r=>`<tr><td>${r.label}</td><td>${money(r.sum)}</td><td>${money(r.rows)}</td><td class="${r.delta?"neg":""}">${money(r.delta)}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="hint">${!exact?"Официальный итог с детализацией можно сверить, когда этот отчёт загружен через список финансовых отчётов WB.":!detail?"Сводка WB есть. Строки детализации появятся после загрузки факта.":`Сопоставлено строк: ${comparable} из ${checks.length} · расхождений: ${discrepancies}.`}</p>
+    ${taxReady?`<div class="box"><h3>База НПД по отчёту</h3><div class="lines">${line("Продажи физлицам",detail.b2c)}${line("Продажи ИП и организациям",detail.b2b)}</div></div>`:
+      report.type===2?`<p class="hint">Для базы НПД по выкупу сверьте сумму с уведомлением о выкупе.</p>`:
+      `<p class="hint">База НПД появится, когда сумма продаж совпадёт со сводкой и WB передаст тип покупателя по всем продажам и возвратам.</p>`}`;
 }
 function openBind(nm){
   const items=S.products.slice().sort((a,b)=>a.name.localeCompare(b.name,"ru"));
@@ -2520,6 +2591,7 @@ $("#main").addEventListener("click",e=>{
   if(act==="syncForce")confirmSheet("Оставить данные телефона?","Данные в Google заменятся тем, что сейчас на этом телефоне.","Заменить в Google",async()=>{SY.localRev=Date.now();const ok=await syncPush({force:true});syncConflict=null;renderMain();toast(ok?"Сохранено в Google":SY.err)});
   if(act==="syncOff")confirmSheet("Выключить синхронизацию?","Данные в Google останутся, но новые изменения туда сохраняться не будут.","Выключить",()=>{SY.on=false;saveSync();topBar();renderMain();toast("Синхронизация выключена")});
   if(act==="salesFetch")salesFetch(a);
+  if(act==="wbReconcile")openWbReconciliation();
   if(act==="ordOn")confirmSheet("Включить автосписание?","Каждый новый заказ WB FBS будет списывать 1 шт со склада. Заказы, сделанные до этой минуты, не тронутся. Для работы в ключе WB нужна категория «Маркетплейс».","Включить",async()=>{S.ordCfg.on=true;S.ordCfg.start=Date.now();save();renderMain();const r=await ordersFetch(true);toast(r&&r.err?r.err:"Автосписание включено");renderMain()},false);
   if(act==="ordOff")confirmSheet("Выключить автосписание?","Заказы WB перестанут списываться со склада. Уже списанное останется.","Выключить",()=>{S.ordCfg.on=false;save();renderMain();toast("Автосписание выключено")});
   if(act==="ordNow"){a.disabled=true;a.textContent="Проверяю…";ordersFetch(true).then(r=>{toast(r&&r.err?r.err:r&&r.n?`Списано заказов: ${r.n}`:"Новых заказов нет");renderMain()})}
