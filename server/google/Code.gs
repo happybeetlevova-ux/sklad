@@ -1187,7 +1187,7 @@ function planInputs(state, ordRows, salesRows, stockRows) {
   });
   var perH = {};
   (stockRows || []).forEach(function (r) { perH[String(r[0])] = Number(r[10]) || 0; });
-  var products = prods.map(function (p) {
+  var products = prods.filter(function (p) { return p.stockMode !== 'ready'; }).map(function (p) {
     var buy = fromOrders ? (p.wb && p.wb.buy > 0 ? p.wb.buy : (P.buy || 1)) : 1; /* заказы × выкуп = сколько реально уходит со склада */
     return { id: p.id, name: p.name, qty: qty[p.id], min: p.min || 0, h: p.h || 0, plate: p.plate || 1, plateH: p.plateH || 0, pl: (p.rec && p.rec.pl) || [], perH: perH[p.name] || 0,
       rate: sold[p.id] > 0 ? sold[p.id] * Math.min(1, buy) / 30 : (p.plan || 0) / 30 };

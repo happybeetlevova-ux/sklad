@@ -451,6 +451,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const num=v=>{const n=parseFloat(String(v==null?"":v).replace(/\s/g,"").replace(",","."));return isFinite(n)?n:NaN};
+const pieces=v=>/^\d+$/.test(String(v).trim())&&Number.isSafeInteger(Number(v))?Number(v):NaN;
 const r1=n=>Math.round(n*10)/10;
 const n1=(n,d=1)=>isFinite(n)?n.toLocaleString("ru-RU",{maximumFractionDigits:d}):"—";
 const rub=(n,d=0)=>isFinite(n)?n.toLocaleString("ru-RU",{minimumFractionDigits:d,maximumFractionDigits:d})+" ₽":"—";
@@ -470,6 +471,9 @@ function parseTime(s){
 function valid(d){return d&&d.v===2&&Array.isArray(d.products)&&Array.isArray(d.plastics)&&Array.isArray(d.parts)}
 function normName(s){return String(s||"").toLowerCase().replace(/ё/g,"е").replace(/\s+/g," ").trim()}
 function newProduct(o){return Object.assign({id:uid(),name:"",sku:"",qty:0,min:0,h:0,rec:{pl:[],pt:[]},g0:0,p0k:null,ex:[],wb:null,plan:0,subj:null,vol:0,autoLog:true,plate:1,plateH:0,links:[],card:{},photo:""},o||{})}
+const STOCK_MODES=[["auto","Автоматически"],["print","Печатаю"],["ready","Получаю готовым"]];
+function stockMode(p){return STOCK_MODES.some(([key])=>key===p.stockMode)?p.stockMode:"auto"}
+function needsPrinting(p){const mode=stockMode(p);return mode==="print"||(mode==="auto"&&p.h>0)}
 const WBCFG_DEF={url:"",wh:"",model:"fbs",last:""};
 const UI_DEF={accent:"teal",mode:"auto",icon:"nozzle",iconColor:"auto",style:"graphite",widgets:["today","money","soon"]};
 const STYLES=[["classic","Классика"],["draft","Чертёж"],["graphite","Графит"],["soft","Мягкий"]];
@@ -764,8 +768,9 @@ function openMat(c,id){
 
 function openAction(c,id,op,after){
   const it=find(c,id),u=unitOf(c,it);
+  const isArrival=c==="products"&&op==="in";
   const T={print:["Напечатал","Сколько годных штук сняли с принтера?","Записать печать"],ret:["Вернулось","Сколько штук вернулось на склад?","Вернуть на склад"],ship:["Отгрузил","Сколько штук ушло покупателям или на склад WB?","Списать"],
-    in:["Пришло",c==="plastics"?"Сколько граммов пришло? Катушка — "+n1(it.spool||1000)+" г.":"Сколько пришло?","Добавить"],
+    in:isArrival?["Приход","Сколько готовых штук поступило на склад?","Записать приход"]:["Пришло",c==="plastics"?"Сколько граммов пришло? Катушка — "+n1(it.spool||1000)+" г.":"Сколько пришло?","Добавить"],
     out:["Израсходовал",c==="plastics"?"Сколько граммов ушло мимо изделий: тест, брак, продувка?":"Сколько ушло?","Списать"],
     set:["Пересчёт","Сколько на самом деле лежит сейчас? Разница запишется в журнал.","Сохранить остаток"]}[op];
   let chips=[];
@@ -794,7 +799,7 @@ function openAction(c,id,op,after){
     </div>`:"";
   const paidField=op==="in"&&c!=="products"?`<div class="field"><span>Заплатил за эту поставку, ₽ (необязательно)</span><input id="a_paid" class="inp" type="text" inputmode="decimal" placeholder="Например: 1450"><small>Средняя цена ${c==="plastics"?"за кг":"за "+esc(u)} пересчитается, и себестоимость изделий обновится</small></div>`:"";
   openSheet(`<h2>${T[0]}: ${esc(it.name)}</h2><p class="sub">${T[1]}</p>
-    <div class="field"><span>${op==="set"?"Фактический остаток":"Количество"}, ${esc(u)}</span><input id="a_n" class="inp numbig" type="text" inputmode="decimal" value="${op==="set"?esc(String(it.qty).replace(".",",")):""}" autofocus></div>
+    <div class="field"><span>${op==="set"?"Фактический остаток":"Количество"}, ${esc(u)}</span><input id="a_n" class="inp numbig" type="text" inputmode="${isArrival?"numeric":"decimal"}" value="${op==="set"?esc(String(it.qty).replace(".",",")):""}" autofocus></div>
     ${chips.length?`<div class="chips">${chips.map(([v,l])=>`<button type="button" class="chip" data-add="${v}">${l}</button>`).join("")}</div>`:""}
     ${defField}${retField}${shipField}${paidField}
     <div id="a_prev"></div>
@@ -830,7 +835,7 @@ function openAction(c,id,op,after){
     const build=()=>{
       if(op==="print"){const g=num(inp.value)>0?num(inp.value):0,df=defEl&&num(defEl.value)>0?num(defEl.value):0;if(!(g+df>0))return null;const all=g+df;
         const ch=[{c,id,d:g}];it.rec.pl.forEach(r=>ch.push({c:"plastics",id:r.id,d:-r1(r.q*all)}));it.rec.pt.forEach(r=>ch.push({c:"parts",id:r.id,d:-r1(r.q*all)}));return ch}
-      const n=num(inp.value);if(!(n>=0)||(op!=="set"&&!(n>0)))return null;
+      const n=isArrival?pieces(inp.value):num(inp.value);if(!(n>=0)||(op!=="set"&&!(n>0)))return null;
       if(op==="set")return [{c,id,d:r1(n-it.qty)}];
       return [{c,id,d:(op==="ship"||op==="out")?-n:n}];  /* in, ret: плюс */
     };
@@ -855,13 +860,13 @@ function openAction(c,id,op,after){
     s.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>{inp.value=String(r1((num(inp.value)||0)+(+b.dataset.add))).replace(".",",");upd()});
     s.querySelector("#a_cancel").onclick=()=>c==="products"?closeSheet():openMat(c,id);
     s.querySelector("#a_ok").onclick=()=>{
-      const ch=build();if(!ch){inp.focus();toast("Введите количество больше нуля");return}
+      const ch=build();if(!ch){inp.focus();toast(isArrival?"Введите целое количество больше нуля":"Введите количество больше нуля");return}
       const n=num(inp.value)>0?num(inp.value):0,np=newPrice(),ov=optVals(),rv=retVals(),dfv=defEl&&num(defEl.value)>0?num(defEl.value):0;
       if(rv){if(!rv.buyer){toast("Укажите покупателя");return}if(!(rv.price>=0)){toast("Укажите цену возврата");return}}
       if(ov){if(!ov.buyer){toast("Укажите покупателя");s.querySelector("#a_buyer").focus();return}if(!(ov.price>0)){toast("Укажите цену за штуку");s.querySelector("#a_price").focus();return}}
       const prevPrice=np?(c==="plastics"?(it.pk>0?it.pk:S.p.ppk):(it.price||0)):null;
       if(np){if(c==="plastics")it.pk=Math.round(np.avg*100)/100;else it.price=Math.round(np.avg*100)/100}
-      const text=ov?`Опт: ${it.name} × ${n1(n)} → ${ov.buyer}`:rv?`Возврат от ${rv.buyer}: ${it.name} × ${n1(n)}`:op==="print"&&!n?`Брак: ${it.name} × ${n1(dfv)}`:{print:`Напечатано: ${it.name} × ${n1(n)}${dfv?` (брак ${n1(dfv)})`:""}`,ret:`Вернулось на склад: ${it.name} × ${n1(n)}`,ship:`Отгружено: ${it.name} × ${n1(n)}`,in:`Приход: ${it.name}`,out:`Расход: ${it.name}`,set:`Пересчёт: ${it.name}`}[op];
+      const text=ov?`Опт: ${it.name} × ${n1(n)} → ${ov.buyer}`:rv?`Возврат от ${rv.buyer}: ${it.name} × ${n1(n)}`:op==="print"&&!n?`Брак: ${it.name} × ${n1(dfv)}`:{print:`Напечатано: ${it.name} × ${n1(n)}${dfv?` (брак ${n1(dfv)})`:""}`,ret:`Вернулось на склад: ${it.name} × ${n1(n)}`,ship:`Отгружено: ${it.name} × ${n1(n)}`,in:`Приход: ${it.name}${isArrival?` × ${n1(n)}`:""}`,out:`Расход: ${it.name}`,set:`Пересчёт: ${it.name}`}[op];
       const note=[s.querySelector("#a_note").value.trim(),np?`оплачено ${rub(num(paid.value))}`:"",ov?`${rub(ov.price)}/шт, налог ${pct(ov.tax,0)}${ov.paidNow?"":", ждём оплату"}`:""].filter(Boolean).join(" · ");
       const ok=commit(text,ch,note);if(!ok&&np)save();
       if(ok&&op==="print"){ok.hours=Math.round((n+dfv)*(it.h||0)*100)/100;ok.pid=id;ok.good=n;if(dfv)ok.def=dfv;save()}
@@ -930,6 +935,7 @@ function renderProd(){
   <section class="sec"><h2>Изделие</h2>
     <label class="field"><span>Название</span><input id="f_name" class="inp" type="text" value="${esc(d.name)}" placeholder="Например: Подставка под телефон"></label>
     <div class="grid2">${F("f_sku","Артикул WB",d.sku,"","",'inputmode="numeric"')}${F("f_opt","Оптовая цена (базовая)",d.opt>0?dec(d.opt):"","₽","от неё считаются скидки покупателей")}${F("f_min","Минимум на складе",dec(d.min),"шт","ниже — «пополнить»")}</div>
+    <label class="field"><span>Как пополняете склад</span><select class="inp" id="f_stockMode">${STOCK_MODES.map(([key,label])=>`<option value="${key}"${stockMode(d)===key?" selected":""}>${label}</option>`).join("")}</select><small>В автоматическом режиме товар с указанным временем печати попадает в «Напечатать», остальные — в «Пополнить».</small></label>
     <div class="box"><h3>Раскладка на печатном столе</h3>
     <div class="grid2">${F("f_plate","Штук на столе",d.plate>1?dec(d.plate):"1","шт","сколько ставите за одну печать")}${F("f_plateH","Время всего стола",d.plateH>0?dec(d.plateH):"","","из Bambu Studio, если на столе больше 1 шт")}</div>
     ${F("f_h","Время печати 1 шт",d.h>0?dec(d.h):"","","из Bambu Studio: «1:22», «1ч 22м» или «1,36»",d.plate>1&&d.plateH>0?"readonly":"")}<p class="hint" id="h_time"></p>
@@ -961,12 +967,16 @@ function renderProd(){
   <details class="sec" id="cardSec" ${d.card&&(d.card.title||d.card.desc)?"":""}><summary style="cursor:pointer"><h2 style="display:inline">Карточка WB и коммерческое предложение</h2> <small class="hint">фото, описание, размеры, упаковка</small></summary>${cardFormHtml(d)}</details>
   <section class="sec" id="costSec"></section>
   <section class="sec" id="wbSec"></section>
+  <details class="sec" id="promoSec" hidden><summary style="cursor:pointer"><h2 style="display:inline">Калькулятор акции WB</h2></summary>
+    <div class="grid2" style="margin-top:10px">${F("f_promoPrice","Цена по акции","","₽","после скидки продавца, до СПП")}${F("f_promoQty","Обычные продажи","","шт","за такой же период",'inputmode="numeric"')}</div>
+    <div class="lines" id="promoOut"></div>
+  </details>
   <section class="sec" id="targetSec"></section>
   <section class="sec" id="optSec"></section>
   <section class="sec" id="factSec" hidden></section>
   <div class="row2"><button type="button" class="btn main" id="e_save">${editId?"Сохранить":"Добавить изделие"}</button>${editId?`<button type="button" class="btn" id="e_dup">Копия (другой цвет)</button><button type="button" class="btn danger" id="e_del">Удалить</button>`:""}</div>`;
   window.scrollTo(0,0);
-  m.oninput=e=>{if(e.target.id==="f_opt2"||e.target.id==="f_tm"||e.target.id==="f_3mf"||e.target.id==="f_photo"||e.target.closest("#sheet"))return;readForm();markDirty();update()};
+  m.oninput=e=>{if(e.target.id==="f_opt2"||e.target.id==="f_tm"||e.target.id==="f_3mf"||e.target.id==="f_photo"||e.target.closest("#sheet, #promoSec"))return;readForm();markDirty();update()};
   m.onchange=e=>{if(e.target.id==="f_photo"){const f=e.target.files[0];e.target.value="";if(f)photoPick(f);return}if(e.target.id==="f_3mf"){const f=e.target.files[0];e.target.value="";if(f)import3mf(f);return}if(e.target.id==="f_autolog"){readForm();markDirty();return}if(e.target.id==="f_on"){draft.wb.off=!e.target.checked;$("#wbBox").hidden=draft.wb.off;readForm();markDirty();update()}else if(e.target.tagName==="SELECT"){readForm();markDirty();update()}};
   drawRec();drawEx();drawLinks();drawStock();drawSubj();bindCardForm();
   $("#f_subj").onclick=()=>{readForm();openSubjPicker((sj,rate)=>{draft.subj=sj;if(rate!==null){draft.wb.comm=rate/100;const ci=$("#f_comm");if(ci)ci.value=pin(rate/100)}drawSubj();markDirty();update()})};
@@ -991,12 +1001,13 @@ function drawSubj(){
 $("#sb_save").addEventListener("click",()=>saveDraft(false));
 function drawStock(){
   const el=$("#stockSec");if(!el)return;
-  if(!editId){el.innerHTML=`<h2>Склад</h2><p class="hint">Кнопки «Напечатал» и «Отгрузил» появятся после сохранения изделия.</p>`;return}
-  const p=find("products",editId),st=state(p),cm=canMake(p);
+  if(!editId){el.innerHTML=`<h2>Склад</h2><p class="hint">Операции с остатком доступны после сохранения изделия.</p>`;return}
+  const p=find("products",editId),st=state(p),printing=needsPrinting(draft),cm=printing?canMake(p):null;
+  el.dataset.printing=String(printing);
   el.innerHTML=`<h2>Склад <small>${STATE_TXT[st]} · мин. ${n1(p.min)} шт</small></h2>
     <div class="bar"><div class="big">${n1(p.qty)}<small>шт</small></div><span class="tag ${st}">${STATE_TXT[st]}</span></div>
-    <div class="actions" style="grid-template-columns:1fr 1fr"><button type="button" class="btn main" data-pop="print">Напечатал</button><button type="button" class="btn" data-pop="ship">Отгрузил</button><button type="button" class="btn" data-pop="ret">Вернулось</button><button type="button" class="btn ghost" data-pop="set">Пересчёт</button></div>
-    <p class="hint">${cm===null?"Состав не указан: при печати материалы не спишутся.":`Материалов на складе хватит ещё на <b>${cm} шт</b>.`}</p>${linksHtml(p)}`;
+    <div class="actions" style="grid-template-columns:1fr 1fr"><button type="button" class="btn main" data-pop="${printing?"print":"in"}">${printing?"Напечатал":"Приход"}</button><button type="button" class="btn" data-pop="ship">Отгрузил</button><button type="button" class="btn" data-pop="ret">Вернулось</button><button type="button" class="btn ghost" data-pop="set">Пересчёт</button></div>
+    ${printing?`<p class="hint">${cm===null?"Состав не указан: при печати материалы не спишутся.":`Материалов на складе хватит ещё на <b>${cm} шт</b>.`}</p>`:""}${linksHtml(p)}`;
   el.querySelectorAll("[data-pop]").forEach(b=>b.onclick=()=>{
     if(dirty&&!saveDraft(false,true))return;
     openAction("products",editId,b.dataset.pop,()=>{draft.qty=find("products",editId).qty;drawStock();topBar();update()});
@@ -1033,6 +1044,7 @@ function readForm(){
   const v=id=>{const e=$("#"+id);return e?e.value:""},n=id=>num(v(id)),p=id=>{const x=n(id);return isFinite(x)?x/100:NaN};
   const d=draft;if(!$("#f_name"))return;
   d.name=v("f_name").trim();d.sku=v("f_sku").trim();const op_=n("f_opt");d.opt=op_>0?op_:0;const mn=n("f_min");d.min=mn>=0?mn:0;
+  d.stockMode=v("f_stockMode");
   const pc=n("f_plate");d.plate=pc>=1?Math.floor(pc):1;const ph=parseTime(v("f_plateH"));d.plateH=ph>0?ph:0;
   const hf=$("#f_h");if(d.plate>1&&d.plateH>0){d.h=d.plateH/d.plate;if(hf){hf.readOnly=true;hf.value=dec(Math.round(d.h*10000)/10000)}}else{if(hf&&hf.readOnly){hf.readOnly=false}d.h=parseTime(v("f_h"))}
   if($("#f_ctitle")){const c=d.card||(d.card={}),t=id=>v(id).trim();
@@ -1057,6 +1069,7 @@ function cleanItem(d){
 }
 function update(){
   const d=draft,P=S.p;
+  const stock=$("#stockSec");if(editId&&stock.dataset.printing!==String(needsPrinting(d)))drawStock();
   const ht=$("#h_time");if(ht)ht.textContent=d.h>0?"= "+hm(d.h)+" печати"+(d.plate>1&&d.plateH>0?` на 1 шт (стол ${hm(d.plateH)} ÷ ${d.plate} шт)`:d.plate>1?` · стол ≈ ${hm(d.h*d.plate)}`:""):"";
   const hb=$("#h_buy");if(hb){const f=editId?buyFact(find("products",editId)||d):null;hb.innerHTML=f?`Факт по заказам FBS за 60 дней: <b>${pct(f.k,0)}</b> (выкуплено ${f.sold} из ${f.n}).${f.n>=5&&Math.abs(f.k-d.wb.buy)>=0.01?` <button type="button" class="undo" id="buyFact">Подставить</button>`:f.n<5?" Пока мало заказов для точной цифры.":""}`:"";
     const bf=$("#buyFact");if(bf)bf.onclick=()=>{$("#f_buy").value=pin(f.k);readForm();markDirty();update()}}
@@ -1076,6 +1089,7 @@ function update(){
   $("#costSec").innerHTML=`<h2>Себестоимость <small>${rub(r.c.total,2)} за 1 шт</small></h2><div class="lines">${r.c.lines.filter(l=>l.v>0).map(l=>`<div class="ln"><span>${esc(l.t)}${l.h?` <small>· ${esc(l.h)}</small>`:""}</span><span>${rub(l.v,2)}</span></div>`).join("")}${miss?`<p class="hint neg">${miss} поз. из состава без цены — откройте их в «Материалах» и укажите цену.</p>`:""}${dbl.length?`<div class="verdict warn">Возможно, посчитано дважды: ${dbl.map(esc).join("; ")}. Уберите лишнее из «Расходов без учёта на складе».</div>`:""}<div class="ln total"><span>Итого</span><span>${rub(r.c.total,2)}</span></div></div>`;
   const ws=$("#wbSec"),ts=$("#targetSec"),os=$("#optSec");
   drawFact(tmp,w,r);
+  drawPromo(tmp,r);
   os.hidden=!r.hasPrintData;if(r.hasPrintData){os.innerHTML=optSecHtml(tmp,d);bindOpt()}
   if(!w){ws.hidden=ts.hidden=true;return}
   ws.hidden=ts.hidden=false;
@@ -1109,6 +1123,34 @@ function update(){
   const tm=()=>{const mg=num($("#f_tm").value)/100,o=isFinite(mg)?priceForMargin(r.c.total,d.wb,mg):null;
     $("#tmOut").innerHTML=o?`<div class="ln"><span>до скидки</span><span><b>${rub(o.pb)}</b></span></div><div class="ln"><span>после скидки</span><span>${rub(o.G)}</span></div>`:`<span class="hint">Недостижимо при этих комиссии и рекламе</span>`};
   $("#f_tm").oninput=tm;tm();
+}
+function drawPromo(product,{c,w}){
+  const panel=$("#promoSec"),out=$("#promoOut");
+  panel.hidden=!w||!(w.G>0);
+  if(panel.hidden)return;
+  const trial=()=>{
+    const input=$("#f_promoPrice").value.trim(),price=/^\d+(?:[.,]\d{0,2})?$/.test(input)?num(input):NaN;
+    const qtyInput=$("#f_promoQty").value.trim(),qty=pieces(qtyInput);
+    const promo=price>0?wbCalc(c.total,0,{...product.wb,pb:price,disc:0}):null;
+    const limit=priceForMargin(c.total,product.wb,0);
+    const line=(name,value)=>`<div class="ln"><span>${name}</span><span>${value}</span></div>`;
+    let html=line("Текущая цена",rub(w.G,2))+line("Прибыль сейчас с 1 шт",rub(w.Q,2));
+    html+=line("Цена без убытка",limit?rub(Math.ceil(limit.G*100-1e-8)/100,2):"недостижима");
+    if(!promo){out.innerHTML=html+`<p class="hint${input?" neg":""}">${input?"Введите цену больше нуля, до двух знаков после запятой.":"Введите цену по акции для сравнения."}</p>`;return}
+    html+=line("Прибыль по акции с 1 шт",`<b class="${promo.Q<0?"neg":""}">${rub(promo.Q,2)}</b>`);
+    if(promo.Q<0)html+=`<p class="hint neg">Акция убыточна при этой цене.</p>`;
+    if(w.Q<=0)html+=`<p class="hint">Обычная цена не даёт положительной прибыли для сравнения объёма продаж.</p>`;
+    else if(promo.Q<=0)html+=`<p class="hint">При этой цене никакой объём продаж не сохранит обычную прибыль.</p>`;
+    else if(qty>0){
+      const needed=Math.ceil(qty*(w.Q/promo.Q)-1e-9);
+      if(Number.isSafeInteger(needed)){
+        html+=line("Для прежней прибыли",`${n1(Math.max(1,needed),0)} шт за период`);
+        html+=line("Дополнительно продать",`${n1(Math.max(0,needed-qty),0)} шт`);
+      }else html+=`<p class="hint neg">Расчётный объём продаж слишком велик.</p>`;
+    }else html+=`<p class="hint${qtyInput?" neg":""}">${qtyInput?"Введите целое количество больше нуля.":"Укажите обычные продажи, чтобы узнать, сколько штук нужно продать по акции."}</p>`;
+    out.innerHTML=html;
+  };
+  panel.oninput=trial;trial();
 }
 function optSecHtml(tmp,d){
   const P=S.p,o=optCalc(tmp),w=o.w,base=d.opt>0?d.opt:o.max,span=Math.max(1,o.max-o.min),pos=v=>Math.max(0,Math.min(100,(v-o.min)/span*100));
@@ -2040,13 +2082,13 @@ function ordRate(){
 }
 function todayPlan(){
   const R=ordRate();
-  const prods=S.products.map(p=>{const r=calc(p);return {id:p.id,name:p.name,qty:p.qty,min:p.min||0,h:p.h||0,plate:p.plate||1,plateH:p.plateH||0,pl:p.rec.pl,perH:r.w?.perH||0,rate:R.rate[p.id]||0}});
+  const prods=S.products.filter(needsPrinting).map(p=>{const r=calc(p);return {id:p.id,name:p.name,qty:p.qty,min:p.min||0,h:p.h||0,plate:p.plate||1,plateH:p.plateH||0,pl:p.rec.pl,perH:r.w?.perH||0,rate:R.rate[p.id]||0}});
   const pls=S.plastics.map(m=>({id:m.id,name:m.name,qty:m.qty,min:m.min||0}));
   const plan=planPrint(prods,pls,{hours:(S.p.printers||1)*(S.p.printHours||14),days:S.p.stockDays||14});
   plan.src=R.src;return plan;
 }
 function todayBarHtml(){
-  if(!S.products.some(p=>p.h>0))return "";const pl=todayPlan();
+  if(!S.products.some(p=>p.h>0&&needsPrinting(p)))return "";const pl=todayPlan();
   return `<div class="wbbar"><div><b>Печать сегодня</b><small>${pl.items.length?`${pl.items.length} изд. · ${hm(pl.hoursUsed)}${pl.warn.length?" · пора купить пластик":""}`:"запаса хватает"}</small></div><button type="button" class="btn small ${pl.items.length?"main":""}" data-act="goPlan">План</button></div>`}
 function todayHtml(){
   const pl=todayPlan(),RT=ordRate().rate;
@@ -2468,18 +2510,29 @@ function planHtml(){
   const items=S.products.slice().sort((a,b)=>a.name.localeCompare(b.name,"ru"));
   if(!items.length)return `<div class="empty">Сначала добавьте изделия.</div>`;
   return todayHtml()+loadHtml()+`<div id="planRes"></div><section class="sec" id="needSec"></section>
-  <div class="list">${items.map(x=>{const r=calc(x);return `<label class="planrow"><span><b style="font-weight:600">${esc(x.name)}</b><small>на складе ${n1(x.qty)} шт · ${hm(x.h)} · ${r.w?rub(r.w.Q)+"/шт":"нет цены WB"}</small></span><input class="inp" type="text" inputmode="numeric" data-plan="${x.id}" value="${x.plan||""}" placeholder="0 шт" aria-label="Продаж в месяц"></label>`}).join("")}</div>
-  <p class="hint">Введите план продаж на месяц. Печатать нужно план минус то, что уже лежит на складе. Принтер при загрузке ${pct(S.p.load,0)} работает ${n1(24*30*S.p.load,0)} ч в месяц.</p>`;
+  <div class="list">${items.map(x=>{const r=calc(x),supply=needsPrinting(x)?x.h>0?hm(x.h):"укажите время печати":"готовый товар";return `<label class="planrow"><span><b style="font-weight:600">${esc(x.name)}</b><small>на складе ${n1(x.qty)} шт · ${supply} · ${r.w?rub(r.w.Q)+"/шт":"нет цены WB"}</small></span><input class="inp" type="text" inputmode="numeric" data-plan="${x.id}" value="${x.plan||""}" placeholder="0 шт" aria-label="Продаж в месяц"></label>`}).join("")}</div>
+  <p class="hint">Введите план продаж на месяц. Из него вычитается остаток на складе. Способ пополнения меняется в карточке изделия.</p>`;
 }
 function planUpdate(){
-  let hours=0,profit=0,pcs=0,toPrint=0,g0=0;const need={plastics:{},parts:{}};
+  let hours=0,profit=0,pcs=0,toPrint=0,g0=0;
+  const need={plastics:{},parts:{}},ready=[],missingTime=[];
   for(const x of S.products){const q=x.plan||0;if(!q)continue;const r=calc(x);pcs+=q;if(r.w)profit+=q*r.w.Q;
-    const pr=Math.max(0,q-Math.max(0,x.qty));toPrint+=pr;hours+=pr*(x.h||0);g0+=pr*(x.g0||0);
+    const pr=Math.max(0,q-x.qty);if(!pr)continue;
+    if(!needsPrinting(x)){ready.push({x,q:Math.ceil(pr)});continue}
+    if(!(x.h>0))missingTime.push(x.name);
+    toPrint+=pr;hours+=pr*(x.h||0);g0+=pr*(x.g0||0);
     for(const r2 of x.rec.pl)need.plastics[r2.id]=(need.plastics[r2.id]||0)+pr*r2.q;
     for(const r2 of x.rec.pt)need.parts[r2.id]=(need.parts[r2.id]||0)+pr*r2.q;}
-  const cap=24*30*S.p.load,printers=hours/cap;
   const el=$("#planRes");if(!el)return;
-  el.innerHTML=`<div class="kpis"><div class="kpi"><span>Прибыль в месяц</span><b>${rub(profit)}</b><small>продать ${n1(pcs,0)} шт</small></div><div class="kpi"><span>Напечатать</span><b>${n1(toPrint,0)} шт</b><small>${n1(hours,0)} ч печати</small></div><div class="kpi"><span>Принтеров</span><b>${toPrint?Math.max(1,Math.ceil(printers-1e-9)):0}</b><small>${toPrint?"загрузка "+pct(printers,0)+" одного":"введите план"}</small></div></div>`;
+  const cap=24*30*S.p.load,printers=cap>0?hours/cap:0;
+  ready.sort((a,b)=>a.x.name.localeCompare(b.x.name,"ru"));
+  el.innerHTML=`<section class="sec"><h2>План на месяц</h2><div class="kpis wb-only">
+    <div class="kpi"><span>Напечатать</span><b>${n1(toPrint,0)} шт</b><small>${n1(hours,1)} ч печати</small></div>
+    <div class="kpi"><span>Пополнить</span><b>${n1(ready.reduce((sum,it)=>sum+it.q,0),0)} шт</b><small>готовые товары</small></div>
+    <div class="kpi"><span>Прибыль в месяц</span><b>${rub(profit)}</b><small>продать ${n1(pcs,0)} шт</small></div>
+    <div class="kpi"><span>Принтеров</span><b>${hours&&cap>0?Math.max(1,Math.ceil(printers-1e-9)):hours?"—":0}</b><small>${hours&&cap>0?"загрузка "+pct(printers,0)+" одного":hours?"укажите загрузку в параметрах":"по указанному времени"}</small></div></div>
+    ${missingTime.length?`<p class="hint neg">Не указано время печати: ${missingTime.map(esc).join(", ")}. Эти изделия не учтены в часах и числе принтеров.</p>`:""}
+    ${ready.length?`<div class="lines">${ready.map(({x,q})=>`<div class="ln" style="gap:10px"><span><b>${esc(x.name)}</b> · ${n1(q,0)} шт</span><button type="button" class="btn small" data-todo="${esc(x.id)}" data-stock-in data-n="${q}">Приход</button></div>`).join("")}</div>`:""}</section>`;
   const rows=[];
   for(const c of ["plastics","parts"])for(const id in need[c]){const m=find(c,id);if(!m)continue;const n=need[c][id],buy=Math.max(0,n-Math.max(0,m.qty));
     const price=c==="plastics"?(m.pk>0?m.pk:S.p.ppk)/1000:(m.price||0);rows.push({m,c,n,buy,cost:buy*price})}
@@ -2577,7 +2630,7 @@ $("#main").addEventListener("click",e=>{
   const tpy=e.target.closest("[data-taxpay]");if(tpy){openTaxPay(tpy.dataset.taxpay);return}
   const mo=e.target.closest("[data-month]");if(mo){salesMonth=mo.dataset.month;renderMain();return}
   const bd=e.target.closest("[data-bind]");if(bd){openBind(bd.dataset.bind);return}
-  const tp=e.target.closest("[data-todo]");if(tp){const n=+tp.dataset.n;openAction("products",tp.dataset.todo,"print");const i=$("#a_n");if(i&&n>0){i.value=String(n);i.dispatchEvent(new Event("input",{bubbles:true}))}return}
+  const tp=e.target.closest("[data-todo]");if(tp){const n=+tp.dataset.n;openAction("products",tp.dataset.todo,tp.hasAttribute("data-stock-in")?"in":"print");const i=$("#a_n");if(i&&n>0){i.value=String(n);i.dispatchEvent(new Event("input",{bubbles:true}))}return}
   const mt=e.target.closest("[data-mat]");if(mt){matTab=mt.dataset.mat;onlyLow=false;render();return}
   const a=e.target.closest("[data-act]");if(!a)return;const act=a.dataset.act;
   if(act==="hideNotice"){delete S.notice;save();renderMain()}
