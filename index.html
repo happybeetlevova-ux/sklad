@@ -966,7 +966,7 @@ function renderProd(){
   <section class="sec" id="factSec" hidden></section>
   <div class="row2"><button type="button" class="btn main" id="e_save">${editId?"Сохранить":"Добавить изделие"}</button>${editId?`<button type="button" class="btn" id="e_dup">Копия (другой цвет)</button><button type="button" class="btn danger" id="e_del">Удалить</button>`:""}</div>`;
   window.scrollTo(0,0);
-  m.oninput=e=>{if(e.target.id==="f_tm"||e.target.id==="f_3mf"||e.target.id==="f_photo"||e.target.closest("#sheet"))return;readForm();markDirty();update()};
+  m.oninput=e=>{if(e.target.id==="f_opt2"||e.target.id==="f_tm"||e.target.id==="f_3mf"||e.target.id==="f_photo"||e.target.closest("#sheet"))return;readForm();markDirty();update()};
   m.onchange=e=>{if(e.target.id==="f_photo"){const f=e.target.files[0];e.target.value="";if(f)photoPick(f);return}if(e.target.id==="f_3mf"){const f=e.target.files[0];e.target.value="";if(f)import3mf(f);return}if(e.target.id==="f_autolog"){readForm();markDirty();return}if(e.target.id==="f_on"){draft.wb.off=!e.target.checked;$("#wbBox").hidden=draft.wb.off;readForm();markDirty();update()}else if(e.target.tagName==="SELECT"){readForm();markDirty();update()}};
   drawRec();drawEx();drawLinks();drawStock();drawSubj();bindCardForm();
   $("#f_subj").onclick=()=>{readForm();openSubjPicker((sj,rate)=>{draft.subj=sj;if(rate!==null){draft.wb.comm=rate/100;const ci=$("#f_comm");if(ci)ci.value=pin(rate/100)}drawSubj();markDirty();update()})};
@@ -1115,22 +1115,38 @@ function optSecHtml(tmp,d){
   const maxDisc=base>0?Math.max(0,1-o.min/base):0;
   const discs=[0.05,0.1,0.15,0.2].filter(x=>x<maxDisc+0.0001);
   return `<h2>Оптовая цена <small>себестоимость ${rub(o.c,2)}</small></h2>
-   <div class="optbar"><div class="optrange"><i style="left:0;right:0"></i>${o.max>o.min?`<b style="left:${pos(base)}%" title="ваш прайс"></b>`:""}</div>
+   <div class="optbar" id="opt_bar" data-opt-preview><div class="optrange"><i style="left:0;right:0"></i>${o.max>o.min?`<b style="left:${pos(base)}%" title="ваш прайс"></b>`:""}</div>
     <div class="optlbl"><span>мин<br><b>${rub(o.min)}</b></span>${o.max>o.min?`<span style="text-align:center">прайс<br><b>${rub(base)}</b></span>`:""}<span style="text-align:right">макс<br><b>${rub(o.max)}</b></span></div></div>
    <div class="lines"><div class="ln"><span><b>Минимум ${rub(o.min)}</b> <small>· себестоимость + ${pct(P.optMinM!=null?P.optMinM:0.3,0)} наценки и налог ${pct(P.optTax,0)}; вам ${rub(o.mine(o.min))} с шт${o.h?`, ${n1(o.mine(o.min)/o.h,0)} ₽ за час печати`:""}</small></span><span></span></div>
    <div class="ln"><span><b>Максимум ${rub(o.max)}</b> <small>· ${esc(o.maxSrc)}; вам ${rub(o.mine(o.max))} с шт</small></span><span></span></div></div>
    ${o.tight?`<div class="verdict warn">Оптовику, который продаёт на WB по ${rub(w.G)}, даже ваш минимум дорог — ему останется ${pct(Math.max(0,o.partner(o.min))/w.G,0)} вместо ${pct(P.partnerMargin,0)}. Коридор подходит для магазинов и продаж не на WB.</div>`:""}
-   <div class="grid2"><label class="field"><span>Ваш прайс, ₽/шт</span><input id="f_opt2" class="inp" inputmode="decimal" value="${d.opt>0?dec(d.opt):""}" placeholder="${o.max}"><small>${d.opt>0?(d.opt<o.min?`<span class="neg">ниже минимума</span>`:d.opt>o.max?"выше максимума":"в коридоре"):"пусто — прайс = максимум"}</small></label>
-   <div class="field"><span>Скидки покупателям</span><div class="lines" style="padding-top:4px">${discs.length?discs.map(x=>`<div class="ln"><span>−${pct(x,0)}</span><span>${rub(Math.round(base*(1-x)))}</span></div>`).join(""):""}<div class="ln"><span>предел</span><span>−${pct(maxDisc,0)}</span></div></div></div></div>
+   <div class="grid2"><label class="field"><span>Ваш прайс, ₽/шт</span><input id="f_opt2" class="inp" inputmode="decimal" value="${d.opt>0?dec(d.opt):""}" placeholder="${o.max}"><small id="opt_hint" data-opt-preview>${d.opt>0?(d.opt<o.min?`<span class="neg">ниже минимума</span>`:d.opt>o.max?"выше максимума":"в коридоре"):"пусто — прайс = максимум"}</small></label>
+   <div class="field"><span>Скидки покупателям</span><div class="lines" id="opt_discounts" data-opt-preview style="padding-top:4px">${discs.length?discs.map(x=>`<div class="ln"><span>−${pct(x,0)}</span><span>${rub(Math.round(base*(1-x)))}</span></div>`).join(""):""}<div class="ln"><span>предел</span><span>−${pct(maxDisc,0)}</span></div></div></div></div>
    <p class="hint">Скидку задайте в карточке покупателя («Деньги» → «Касса» → «Покупатели»). Цена считается от прайса и не опускается ниже минимума. Все изделия сразу — «Оптовый прайс» там же.</p>
-   ${w?`<details><summary class="hint" style="cursor:pointer">Подробнее: сколько заработаете вы и оптовик</summary><div class="scroll"><table class="t fact"><thead><tr><th>Цена</th><th>Вам с шт</th><th>₽/час</th><th>Оптовику</th><th>Наценка</th></tr></thead><tbody>
+   ${w?`<details><summary class="hint" style="cursor:pointer">Подробнее: сколько заработаете вы и оптовик</summary><div class="scroll"><table class="t fact"><thead><tr><th>Цена</th><th>Вам с шт</th><th>₽/час</th><th>Оптовику</th><th>Наценка</th></tr></thead><tbody id="opt_profit" data-opt-preview>
     ${[["Минимум",o.min],["Прайс",base],["Максимум",o.max]].filter((x,i,a)=>a.findIndex(y=>y[1]===x[1])===i).map(([t,v])=>{const m=o.mine(v),pt=o.partner(v);return `<tr><td>${t} ${rub(v)}</td><td>${rub(m)}</td><td>${o.h?n1(m/o.h,0):"—"}</td><td class="${pt<0?"bad":""}">${rub(pt)} (${pct(pt/w.G,0)})</td><td>×${n1(w.G/v,1)}</td></tr>`}).join("")}
    </tbody></table></div><p class="hint">«Оптовику» — что у него останется со штуки на WB после комиссии, рекламы, логистики, эквайринга, налога ${pct(P.partnerTax,0)} и прочих расходов ${pct(P.partnerExtra,0)}. </p></details>`:""}
    <p class="hint">Границы коридора — «Ещё» → «Параметры: Принтер и опт» (мин. и макс. наценка).</p>
    ${editId?`<div class="row2"><button type="button" class="btn small main" id="kp_one">Коммерческое предложение</button></div>`:""}`;
 }
 function bindOpt(){
-  const f=$("#f_opt2");if(f)f.onchange=()=>{const v=num(f.value);$("#f_opt").value=v>0?dec(v):"";readForm();markDirty();update();toast(v>0?"Прайс "+rub(v)+". Сохраните изделие":"Прайс = максимум")};
+  const f=$("#f_opt2"),basePrice=$("#f_opt");
+  f.oninput=()=>{
+    const value=num(f.value);
+    basePrice.value=value>0?dec(value):"";
+    readForm();markDirty();
+
+    // Обновляем расчёт, сохраняя поле цены и его фокус.
+    const next=document.createElement("template");
+    next.innerHTML=optSecHtml(cleanItem(draft),draft);
+    for(const part of $("#optSec").querySelectorAll("[data-opt-preview]")){
+      part.innerHTML=next.content.getElementById(part.id).innerHTML;
+    }
+  };
+  f.onchange=()=>{
+    f.value=basePrice.value;
+    toast(draft.opt>0?"Прайс "+rub(draft.opt)+". Сохраните изделие":"Прайс = максимум");
+  };
   const kp1=$("#kp_one");if(kp1)kp1.onclick=()=>{if(dirty&&!saveDraft(false,true))return;openKP([editId])};
 }
 function optPriceList(bid){
